@@ -1,202 +1,340 @@
-# LookAway
+<h1 align="center">LookAway</h1>
 
-Code for **Do VLMs Need to Keep Looking at Long Videos While They Reason? Write It Down, Then Look Away**.
+<p align="center">
+  <strong>Do VLMs Need to Keep Looking at Long Videos While They Reason?</strong><br>
+  Write It Down, Then Look Away
+</p>
 
-Vision-language models reason about long videos for hundreds to thousands of tokens, and every decoding step
-re-reads the key–value (KV) cache of the entire video. With **LookAway** the model first writes timestamped notes on
-what the question needs in a tool call (`put_away_video(notes)`), then puts the video away: the inference engine hides
-the video's KV cache for the rest of the response. Varying when the video is withdrawn and what the model has written
-by then shows that visual access is front-loaded; training the model to look briefly (self-distilled SFT and RL that
-rewards correct answers and charges for KV reads) keeps full-video accuracy on held-out benchmarks while reading a
-fraction of the KV positions.
+<p align="center">
+  <a href="https://huggingface.co/Qwen/Qwen3.6-27B"><img src="https://img.shields.io/badge/Hugging%20Face-Qwen3.6--27B-F2B740?logo=huggingface" alt="Qwen3.6-27B on Hugging Face"></a>
+  <a href="src/lookaway/vllm_plugin.py"><img src="https://img.shields.io/badge/vLLM-0.29.0-6747C7" alt="vLLM 0.29.0 plugin"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-357A64" alt="Apache 2.0 license"></a>
+</p>
 
-This repository contains:
+<p align="center">
+  <a href="#overview">Overview</a> &nbsp;·&nbsp;
+  <a href="#results">Results</a> &nbsp;·&nbsp;
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#reproduction">Reproduction</a> &nbsp;·&nbsp;
+  <a href="#citation">Citation</a>
+</p>
 
-- **the engine**: a vLLM plugin (`lookaway.vllm_plugin`) that runs a policy's state machine at every decode step and
-  restricts the full-attention layers to the KV blocks the policy leaves visible (here: the video clips until the
-  notes call completes), with an offline replay of the same rule (`lookaway.accounting`) checked against the
-  plugin for every response;
-- **the video harness** (`lookaway.video`): benchmarks and seeded splits (Video-Holmes, VideoMMMU, LVBench;
-  LLaVA-Video-178K for training), frame sampling and caching, clip prompts with their exact token expansion,
-  generation, multiple-choice scoring and summaries;
-- **policies** (`policies/`): full-video thinking, LookAway (with and without thinking; notes, pins, swaps),
-  Withdraw@start / @K / @τ, Budget@N (s1 budget forcing), the E2/E4/E5 controls, and the Qwen3-VL variants;
-- **training** (`lookaway.train`): teacher traces to matched SFT data, SFT with the inference-time masks, and GRPO
-  with a per-token KV-read cost on [verl](https://github.com/volcengine/verl), with video inputs computed exactly
-  as vLLM sees them;
-- **mechanism analyses** (`lookaway.mech`): teacher-forced re-scoring with exact attention over the masked
-  checkpoint (decode-time reads, knockouts, state replacement);
-- the **recipes** of the paper's training runs, the training question list, the pinned positions and notes of the
-  controls, and the scripts that compute the paper's numbers.
+<!-- Paper source: figures/introduction_fig_1_v3.pdf -->
+<p align="center">
+  <img src="docs/figures/teaser.png" width="100%" alt="Full-video thinking and LookAway compared, with zero-shot accuracy and decode-cost results on two development splits">
+  <br>
+  <sub>Figure 1. Full-video thinking and LookAway, with zero-shot withdrawal results on the VideoMMMU and Video-Holmes development splits.</sub>
+</p>
 
-## Layout
+## Overview
 
-```
-src/lookaway/              engine, policy API, harness core, cost model, statistics
-src/lookaway/video/        benchmarks, frames, video prompts, video harness
-src/lookaway/train/        SFT and RL on verl (mask, replay, rollout server, reward), video items, traces, RL data
-src/lookaway/mech/         mechanism analyses
-policies/                  the arms of the paper (see "Policies") and their pinned data files
-recipes/                   SFT and RL settings of the two training arms
-data/video/                the frozen training question list (partitions sft / rl / val)
-scripts/                   data download, experiments, held-out evaluation, reports, checkpoint preparation
-tests/                     CPU unit tests
-```
+Long-video reasoning can take thousands of tokens. With full-video attention, every decoding step reads the video's key–value (KV) cache. **LookAway** asks the model to write question-specific, timestamped notes in a `put_away_video(notes)` call. When the model closes the call, the inference engine masks the video's KV blocks. The model uses its notes and the question to finish answering in the same response.
 
-## Installation
+## Results
 
-Python 3.12 on Linux x86_64 with CUDA 12.9 builds (vLLM 0.29.0, torch 2.13.0) and a system `ffmpeg`/`ffprobe`
-(frame extraction). The code runs from the checkout, so install it in editable mode:
+On three held-out benchmarks, **LookAway RL uses 2.3–4.7% of the modeled decode cost of full-video thinking**. Compared with the matched full-video RL baseline, it generates more response tokens and reads only **27–35% as many KV positions**.
 
-```bash
-uv sync                               # evaluation environment (.venv): vLLM + the plugin
-uv sync --project envs/train          # training environment (envs/train/.venv): verl (pinned commit) + the plugin
-uv run --project envs/train pytest -q # CPU unit tests (the training environment has every dependency)
-```
+Each cell reports **accuracy ↑ / relative decode cost ↓** for Qwen3.6-27B over two seeds. Cost is normalized to full-video thinking on each benchmark and estimated using the paper's single-B200 roofline model. [Cost model](src/lookaway/roofline.py)
 
-`envs/eval-packages.txt` and `envs/train-packages.txt` list the exact package versions of the paper's runs. Tests
-that tokenize read `models/Qwen3.6-27B` and `models/Qwen3-VL-32B-Thinking` (the tokenizer files suffice) and skip
-without them. The engine tests of the mask, accounting and replay machinery drive a text policy with focus / local /
-global modes, the Declarative Attention reproduction's (`tests/fixtures/policies/da_v2.py`).
+| Method | Video-Holmes | VideoMMMU | LVBench |
+|:---|---:|---:|---:|
+| Full-video thinking | 59.1% / 1.000× | 88.2% / 1.000× | **66.5%** / 1.000× |
+| Full video, non-thinking | 58.6% / 0.102× | 86.8% / 0.200× | 66.3% / 0.060× |
+| LookAway, zero-shot | 57.5% / 0.119× | 86.8% / 0.127× | 65.5% / 0.155× |
+| Full-video RL | 62.1% / 0.062× | **88.5%** / 0.119× | 63.6% / 0.052× |
+| **LookAway RL** | **62.3% / 0.036×** | 87.0% / **0.047×** | 63.7% / **0.023×** |
 
-## Models and data
+## Method
 
-```bash
-scripts/download_models.sh Qwen/Qwen3.6-27B                 # -> models/Qwen3.6-27B (hybrid Gated DeltaNet)
-scripts/download_models.sh Qwen/Qwen3-VL-32B-Thinking       # second model (pure attention), zero-shot only
-scripts/download_models.sh google/siglip2-so400m-patch14-384  # SigLIP swap control
-scripts/download_video_data.sh                              # annotations and videos -> $DA_VIDEO_ROOT (/tmp/da_video)
-```
+<!-- Paper source: figures/method_v4.pdf -->
+<p align="center">
+  <img src="docs/figures/method.png" width="100%" alt="LookAway's tool call and response, compaction of the attention block table, and training with a KV-read penalty">
+</p>
 
-VideoMMMU is gated on the Hugging Face Hub; the script fetches it from the ModelScope mirror and keeps only files whose
-sha256 equals the Hub's. Splits are seeded and by video (`lookaway.video.bench.split`): Video-Holmes `gate`
-(661 questions) / `test` (1,837) / `trainrest` (training), VideoMMMU `gate` (200) / `rest` (400), LVBench `dev` /
-`test` (1,095). Frames are sampled at 2 fps, at most 768 per video and 230,400 pixels per frame
-(`f768-fps2-px230400`), and cached once per video:
+- **Inference.** A per-request state machine compacts the block table for the full-attention layers when the call closes. The harness checks the plugin's read counts by replaying the same masking policy offline. [vLLM plugin](src/lookaway/vllm_plugin.py) · [Offline accounting](src/lookaway/accounting.py)
+- **Training.** Supervised fine-tuning (SFT) replays the base model's correct responses under the inference-time mask. GRPO rewards correct answers and charges each token for subsequent KV reads, giving the model credit for closing the call earlier. [Training code](src/lookaway/train) · [Recipes](recipes)
+
+## Quick start
+
+Use Linux x86_64 with Python 3.12, `uv`, `ffmpeg`, `ffprobe`, and `unzip`. The evaluation environment uses vLLM 0.29.0 and PyTorch 2.13.0 with CUDA 12.9 builds. The paper ran generation with tensor parallelism across two 80 GB H800 GPUs. [Evaluation package versions](envs/eval-packages.txt) · [Training package versions](envs/train-packages.txt)
+
+### 1. Install
 
 ```bash
-python -m lookaway.video.harness frames --bench videoholmes --workers 64       # every video of the benchmark
-python scripts/video/derive_frames.py --src f768-fps2-px230400 --dst f192-fps2-px230400 --bench videoholmes --split test
+git clone https://github.com/TiezMind/LookAway.git
+cd LookAway
+uv sync
+source .venv/bin/activate
 ```
 
-## Policies
-
-| Arm | Paper row |
-|---|---|
-| `policies/video_vanilla_think.py` (`#think=0`: no thinking) | full-video thinking (no thinking) |
-| `policies/video_notes_tool_think.py` | LookAway; `#keep=1` notes + pins; `#blind=1` Withdraw@start |
-| `policies/video_notes_tool_nothink.py` | LookAway without thinking |
-| `policies/video_withdraw_think.py#match=1`, `#at=K` | Withdraw@τ (at each question's LookAway position), Withdraw@K |
-| `policies/video_budget_think.py#budget=N` | Budget@N (s1 budget forcing of the thinking) |
-| `policies/video_notes_visible_think.py` | notes with the video kept visible (E1) |
-| `policies/video_textonly_notes_think.py#src=own\|empty` | notes without the video in the prompt (E2) |
-| `policies/video_forced_notes_think.py#src=own\|swap\|shuffle` | forced own / another question's / shuffled notes (E5) |
-| `policies/video_*_qvl.py` | the Qwen3-VL-32B-Thinking variants (hermes tool calls) |
-| `swap:random:` / `swap:siglip:` prefix | evaluation controls: show random / SigLIP-top clips instead of the pinned ones |
-
-Policies that build on another policy, and the positions and notes files the controls read, are pinned by sha256;
-an arm's outputs are keyed by its policy file's hash. The released policy files differ from the copies the paper's runs used only in
-package names and comments, so their arm ids differ from those the pinned data files cite as sources (e.g.
-`video-notes-tool-think@3b9051671d`, the paper's LookAway runs).
-
-## Zero-shot experiments
+### 2. Prepare the model and videos
 
 ```bash
-bash scripts/experiments.sh gate         # access table on the gate splits, then decide_gate / decide_efficiency
-bash scripts/experiments.sh e1           # position-matched withdrawal: notes vs Withdraw@tau, fixed 512, notes kept visible
-bash scripts/experiments.sh e2           # notes without the video
-bash scripts/experiments.sh e45          # forced notes (own / swap / shuffle) and pins
-bash scripts/experiments.sh withdraw_k   # Withdraw@64/128/256
-bash scripts/experiments.sh budget       # Budget@256/512/1024
-bash scripts/experiments.sh nothink      # LookAway without thinking
-bash scripts/experiments.sh qvl          # Qwen3-VL-32B-Thinking
+bash scripts/download_models.sh Qwen/Qwen3.6-27B
+bash scripts/download_video_data.sh videoholmes
+python -m lookaway.video.harness frames --bench videoholmes
 ```
 
-Every command takes harness arguments after the experiment name, e.g. `--shard 0/4` to split the videos over four GPU
-pairs (`CUDA_VISIBLE_DEVICES`). Outputs go to `outputs/video/<model>/<bench>-<split>/<frames>/<arm id>/s<seed>/`;
-`python -m lookaway.video.harness verify --model Qwen3.6-27B` re-checks the plugin accounting of every record.
-Decode time is the roofline model of Declarative Attention (one B200, bf16, MFU 0.40, MBU 0.70;
-`lookaway.roofline`) from the decode steps and KV reads the plugin measures; statistics resample videos.
+The model is saved to `models/Qwen3.6-27B`. Videos and frame caches live under `DA_VIDEO_ROOT`, which defaults to `/tmp/da_video`.
 
-## Training
+### 3. Compare LookAway with full-video thinking
+
+Run both policies on one Video-Holmes development video. The `lookaway-demo` output tag keeps this run in `outputs/video/lookaway-demo/`.
 
 ```bash
+python -m lookaway.video.harness generate \
+  --model models/Qwen3.6-27B --bench videoholmes --split gate \
+  --arms policies/video_vanilla_think.py policies/video_notes_tool_think.py \
+  --seeds 0 --tp 2 --limit-videos 1 --output-tag lookaway-demo
+
+python -m lookaway.video.harness verify --model lookaway-demo
+```
+
+## Reproduction
+
+### Models and datasets
+
+Use the steps above for Qwen3.6-27B and Video-Holmes. Download the other evaluation datasets and build their frame caches. The default cache samples at 2 fps, with up to 768 frames per video and 230,400 pixels per frame (`f768-fps2-px230400`).
+
+```bash
+bash scripts/download_video_data.sh videommmu lvbench
+for bench in videommmu lvbench; do
+  python -m lookaway.video.harness frames --bench "$bench" --workers 64
+done
+```
+
+| Benchmark | Development splits | Held-out split | Training split |
+|:---|:---|:---|:---|
+| Video-Holmes | `gate` (661 questions) | `test` (1,837) | `trainrest` |
+| VideoMMMU | `gate` (200) | `rest` (400) | — |
+| LVBench | `dev`, `val` | `test` (1,095) | — |
+
+Splits are seeded and grouped by video. The downloader retrieves gated VideoMMMU from a ModelScope mirror and verifies it against the Hugging Face Hub's SHA-256 hashes. [Split definitions](src/lookaway/video/bench.py) · [Dataset downloader](scripts/download_video_data.sh)
+
+### Zero-shot experiments
+
+The `gate` experiment compares video access strategies on Video-Holmes and VideoMMMU. Prepare the frame-level similarities used by its SigLIP swap control before running it.
+
+```bash
+bash scripts/download_models.sh google/siglip2-so400m-patch14-384
+for bench in videoholmes videommmu; do
+  python scripts/video/siglip_scores.py \
+    --model models/siglip2-so400m-patch14-384 --bench "$bench" --split gate --device cuda
+done
+bash scripts/experiments.sh gate
+```
+
+Run `bash scripts/download_models.sh Qwen/Qwen3-VL-32B-Thinking` before running `qvl`.
+
+| Command | Experiment |
+|:---|:---|
+| `bash scripts/experiments.sh e1` | Matched-step withdrawal (Withdraw@τ), fixed withdrawal at 512 tokens, and notes with the video visible |
+| `bash scripts/experiments.sh e2` | Own or empty notes with the video omitted from the prompt |
+| `bash scripts/experiments.sh e45` | Forced own, swapped, or shuffled notes and the notes-plus-pins control |
+| `bash scripts/experiments.sh withdraw_k` | Fixed withdrawal at 64, 128, or 256 tokens |
+| `bash scripts/experiments.sh budget` | s1 thinking-budget forcing at 256, 512, or 1,024 tokens |
+| `bash scripts/experiments.sh nothink` | LookAway without thinking |
+| `bash scripts/experiments.sh qvl` | Zero-shot Qwen3-VL-32B-Thinking, a pure-attention model |
+
+Pass `--shard 0/4` to run one of four video shards, with `CUDA_VISIBLE_DEVICES` set for each GPU pair. Generations are saved under `outputs/video/<model>/<bench>-<split>/<frame-tag>/<arm-id>/s<seed>/`. [Experiment launcher](scripts/experiments.sh)
+
+<details>
+<summary>Policy files and control options</summary>
+
+| Arm | Policy | Options |
+|:---|:---|:---|
+| Full-video thinking | [video_vanilla_think.py](policies/video_vanilla_think.py) | `#think=0` for non-thinking |
+| LookAway | [video_notes_tool_think.py](policies/video_notes_tool_think.py) | `#keep=1` to pin clips, `#blind=1` for Withdraw@start |
+| Non-thinking LookAway | [video_notes_tool_nothink.py](policies/video_notes_tool_nothink.py) | |
+| Withdraw@τ / Withdraw@K | [video_withdraw_think.py](policies/video_withdraw_think.py) | `#match=1` for the matched step, `#at=K` for a fixed step |
+| Budget@N | [video_budget_think.py](policies/video_budget_think.py) | `#budget=N` |
+| Notes with video visible (E1) | [video_notes_visible_think.py](policies/video_notes_visible_think.py) | |
+| Notes without video in the prompt (E2) | [video_textonly_notes_think.py](policies/video_textonly_notes_think.py) | `#src=own` or `#src=empty` |
+| Forced notes (E5) | [video_forced_notes_think.py](policies/video_forced_notes_think.py) | `#src=own`, `#src=swap`, or `#src=shuffle` |
+| Qwen3-VL variants | [policies/](policies) | `video_*_qvl.py` uses Hermes tool calls |
+| Clip swap controls | `swap:random:` or `swap:siglip:` prefix | Show random or SigLIP-ranked clips in place of the pinned clips |
+
+Policy dependencies and the controls' positions and notes files are pinned by SHA-256. Output arm IDs include the policy hash. Release edits to package names and comments change these IDs relative to the original runs cited in the pinned files.
+
+</details>
+
+### Training
+
+The paper trained both arms on one node of eight 80 GB GPUs, using the same questions and reward. The frozen list covers Video-Holmes `trainrest` and the 2–3-minute academic subset of LLaVA-Video-178K. It excludes questions answered by the model without the video. [Training items](data/video/train_items.jsonl) · [Item builder](scripts/video/build_items.py) · [Blind filter](scripts/video/blind_filter.py)
+
+<p align="center">
+  <img src="docs/figures/training.png" width="100%" alt="Training accuracy, response length and decode KV reads for LookAway RL and full-video RL over 150 steps">
+  <br>
+  <sub>Training curves show 10-step moving averages. The dashed line tracks how many response tokens are generated while the video is visible.</sub>
+</p>
+
+<details>
+<summary>Run teacher generation, SFT, and read-cost GRPO</summary>
+
+Use the separate training environment and prepare the LLaVA-Video frames.
+
+```bash
+uv sync --project envs/train
 source envs/train/.venv/bin/activate
-NOTES=policies/video_notes_tool_think.py; VANILLA=policies/video_vanilla_think.py; ITEMS=data/video/train_items.jsonl
+export DA_SCRATCH="${DA_SCRATCH:-/tmp/da_train}"
 
-# 1. teacher traces: the base model on the training questions (LLaVA-Video 2-3 min academic, Video-Holmes trainrest),
-#    both arms, two seeds (protocol t2: thinking, 32K-token cap; RL rollouts use t2s, the 8,192-token cap)
+bash scripts/download_video_data.sh llavavideo
+python -m lookaway.video.harness frames --bench llavavideo --workers 64
+```
+
+**1. Generate teacher traces** for both policies and two seeds. Teacher generation uses `t2` (32K-token cap) and RL rollouts use `t2s` (8,192-token cap).
+
+```bash
+BASE_MODEL=models/Qwen3.6-27B
+NOTES=policies/video_notes_tool_think.py
+VANILLA=policies/video_vanilla_think.py
+ITEMS=data/video/train_items.jsonl
+TEACHER_TAG=Qwen3.6-27B-video-teacher
+TRACES="outputs/video/$TEACHER_TAG"
+
 for spec in llavavideo:train videoholmes:trainrest; do
-  python -m lookaway.video.harness generate --model models/Qwen3.6-27B --item-list $ITEMS --output-tag Qwen3.6-27B-video-teacher \
-      --bench ${spec%%:*} --split ${spec##*:} --arms $NOTES $VANILLA --seeds 0 1 --tp 2 --render-workers 4 --max-num-seqs 16
+  python -m lookaway.video.harness generate \
+    --model "$BASE_MODEL" --item-list "$ITEMS" --output-tag "$TEACHER_TAG" \
+    --bench "${spec%%:*}" --split "${spec##*:}" \
+    --arms "$NOTES" "$VANILLA" --seeds 0 1 --tp 2 --render-workers 4 --max-num-seqs 16
+done
+```
+
+**2. Build matched SFT data** by selecting correct, replayable traces for questions solved under both policies.
+
+```bash
+python -m lookaway.train.video_traces \
+  --item-list "$ITEMS" --traces "$TRACES/*/*/*/s*/generations*.jsonl" \
+  --output-tag "$TEACHER_TAG" --notes-arm "$NOTES" --vanilla-arm "$VANILLA" \
+  --tokenizer "$BASE_MODEL" --out outputs/video/sft/matched
+```
+
+**3. Train SFT for one epoch** at learning rate `1e-6` and batch size 32, then prepare the Hugging Face export.
+
+```bash
+ARM=notes
+python -m lookaway.train.sft train \
+  --data "outputs/video/sft/matched/$ARM" --model "$BASE_MODEL" --name "video-sft-$ARM" \
+  --recipe "recipes/qwen3.6-27b-video-$ARM.py" --gpus 8 --data-workers 0 -- \
+  engine.ulysses_sequence_parallel_size=2 engine.param_offload=True engine.optimizer_offload=True \
+  data.use_dynamic_bsz=False data.micro_batch_size_per_gpu=1
+
+SFT_CKPT=$(find "$DA_SCRATCH/ckpt/video-sft-$ARM" -mindepth 1 -maxdepth 1 \
+  -type d -name 'global_step_*' | sort -V | tail -n 1)
+SFT_MODEL="models/Qwen3.6-27B-video-sft-$ARM-v1"
+python scripts/prepare_checkpoint.py "$SFT_CKPT/huggingface" "$BASE_MODEL" "$SFT_MODEL"
+```
+
+**4. Build matched RL data.** The builder drops questions solved by all four teacher traces, caps prompts at 46,567 tokens, and obtains each question's reference read cost from the vanilla traces.
+
+```bash
+VANILLA_ID=$(python -c 'import sys; from lookaway.harness import parse_arm; print(parse_arm(sys.argv[1]).id)' "$VANILLA")
+python -m lookaway.train.video_rl \
+  --items "$ITEMS" --partitions sft rl --max-prompt 46567 \
+  --vanilla-traces "$TRACES"/*/*/"$VANILLA_ID"/s*/generations*.jsonl \
+  --solved-traces "$TRACES"/*/*/*/s*/generations*.jsonl \
+  --base-model "$BASE_MODEL" --tokenizer "$BASE_MODEL" --out outputs/video/rl/matched
+```
+
+**5. Train GRPO for 150 steps** with the vision tower and Gated DeltaNet decay parameters frozen. Export step 150 for evaluation.
+
+```bash
+DA_VIDEO_TRAIN=1 DA_VIDEO_LAZY_INPUTS=1 DA_VIDEO_RESPONSE_HEAD=1 DA_VIDEO_CLEAN_EXIT=1 \
+python -m lookaway.train.rl train \
+  --data "outputs/video/rl/matched/$ARM" --model "$SFT_MODEL" --name "video-rl-$ARM" \
+  --steps 150 --save-freq 25 --gpus 8 --sp 2 --freeze visual.,A_log,dt_bias \
+  --recipe "outputs/video/rl/matched/$ARM/recipe.py" -- \
+  actor_rollout_ref.actor.fsdp_config.param_offload=True \
+  actor_rollout_ref.actor.fsdp_config.optimizer_offload=True
+
+python scripts/prepare_checkpoint.py "$DA_SCRATCH/ckpt/video-rl-$ARM/global_step_150/actor/huggingface" \
+  "$BASE_MODEL" "models/Qwen3.6-27B-video-rl-$ARM-v1-s150"
+```
+
+Step 4 writes `train.parquet` and `recipe.py` for both arms. To reproduce the full-video model, set `ARM=vanilla` in step 3 and repeat steps 3 and 5.
+
+`DA_VIDEO_LAZY_INPUTS` materializes video inputs at the actor, `DA_VIDEO_RESPONSE_HEAD` projects the vocabulary at response positions, and `DA_VIDEO_CLEAN_EXIT` shuts down video loaders at the end of training. The `DA_` prefix comes from the Declarative Attention framework.
+
+</details>
+
+### Held-out evaluation
+
+The command generator prints one generation command per model, benchmark, and shard. Run those commands with the base model and the SFT and RL exports from [Training](#training), then build the report.
+
+```bash
+python scripts/heldout.py commands
+# Run the printed generation commands before reporting.
+python scripts/heldout.py report --out outputs/video/heldout.json
+```
+
+The report compares LookAway RL with full-video thinking (H1) and matched full-video RL (H3). Both tests require the lower confidence bound on the accuracy difference to exceed −2 points. The upper confidence bound on relative cost must be below 0.25 for H1 and 1.0 for H3. The report includes pooled results and the thinking-dependent subset, with intervals from 10,000 bootstrap replicates grouped by video. [Evaluation script](scripts/heldout.py)
+
+<details>
+<summary>Evaluate 192-frame and VidCom2 baselines</summary>
+
+Derive the 192-frame cache from the full cache. The suite also runs VidCom2 with 75% token pruning.
+
+```bash
+for spec in videoholmes:test videommmu:rest lvbench:test; do
+  python scripts/video/derive_frames.py \
+    --src f768-fps2-px230400 --dst f192-fps2-px230400 \
+    --bench "${spec%%:*}" --split "${spec##*:}"
 done
 
-# 2. matched SFT data: correct, student-replayable traces of both arms on the same questions
-python -m lookaway.train.video_traces --item-list $ITEMS --traces 'outputs/video/Qwen3.6-27B-video-teacher/*/*/*/s*/generations*.jsonl' \
-    --output-tag Qwen3.6-27B-video-teacher --notes-arm $NOTES --vanilla-arm $VANILLA --tokenizer models/Qwen3.6-27B \
-    --out outputs/video/sft/matched
-
-# 3. SFT of each arm (lr 1e-6, one epoch, batch 32), then a model directory from the HF export
-python -m lookaway.train.sft train --data outputs/video/sft/matched/notes --model models/Qwen3.6-27B --name video-sft-notes \
-    --recipe recipes/qwen3.6-27b-video-notes.py --gpus 8 --data-workers 0 -- engine.ulysses_sequence_parallel_size=2 \
-    engine.param_offload=True engine.optimizer_offload=True data.use_dynamic_bsz=False data.micro_batch_size_per_gpu=1
-python scripts/prepare_checkpoint.py $DA_SCRATCH/ckpt/video-sft-notes/global_step_<last>/huggingface models/Qwen3.6-27B \
-    models/Qwen3.6-27B-video-sft-notes-v1
-
-# 4. RL data: SFT + RL partitions, items all four teacher traces solved dropped, prompts capped at 46,567 tokens,
-#    a_ref from the vanilla traces; writes <out>/<arm>/{train.parquet,recipe.py}
-python -m lookaway.train.video_rl --items $ITEMS --partitions sft rl --max-prompt 46567 \
-    --vanilla-traces outputs/video/Qwen3.6-27B-video-teacher/*/*/<vanilla arm id>/s*/generations*.jsonl \
-    --solved-traces outputs/video/Qwen3.6-27B-video-teacher/*/*/*/s*/generations*.jsonl \
-    --base-model models/Qwen3.6-27B --tokenizer models/Qwen3.6-27B --out outputs/video/rl/matched
-
-# 5. GRPO with the read cost, 150 steps (vision tower and Gated DeltaNet decay frozen; the paper reports step 150)
-DA_VIDEO_TRAIN=1 DA_VIDEO_LAZY_INPUTS=1 DA_VIDEO_RESPONSE_HEAD=1 DA_VIDEO_CLEAN_EXIT=1 \
-python -m lookaway.train.rl train --data outputs/video/rl/matched/notes --model models/Qwen3.6-27B-video-sft-notes-v1 \
-    --name video-rl-notes --steps 150 --save-freq 25 --gpus 8 --sp 2 --freeze visual.,A_log,dt_bias \
-    --recipe outputs/video/rl/matched/notes/recipe.py -- \
-    actor_rollout_ref.actor.fsdp_config.param_offload=True actor_rollout_ref.actor.fsdp_config.optimizer_offload=True
-python scripts/prepare_checkpoint.py $DA_SCRATCH/ckpt/video-rl-notes/global_step_150/actor/huggingface models/Qwen3.6-27B \
-    models/Qwen3.6-27B-video-rl-notes-v1-s150
+python scripts/heldout.py --suite baselines commands
+# Run the printed generation commands before reporting.
+python scripts/heldout.py --suite baselines report
 ```
 
-The vanilla arm runs the same commands with `vanilla` in place of `notes`. `recipes/qwen3.6-27b-video-{notes,vanilla}.py`
-are the recipes of the paper's runs (step 4 writes the same files). The environment flags pass video inputs to the
-actor as descriptors materialized at the actor (`DA_VIDEO_LAZY_INPUTS`), project the vocabulary only at response
-positions (`DA_VIDEO_RESPONSE_HEAD`) and shut down video loaders cleanly (`DA_VIDEO_CLEAN_EXIT`). The training
-question list was built with `scripts/video/build_items.py` and filtered with `scripts/video/blind_filter.py`
-(questions the model answers without the video are dropped).
+</details>
 
-## Held-out evaluation
+### Mechanism analyses
+
+Teacher-forced re-scoring uses exact fp32 attention and snapshots of the Gated DeltaNet state to measure decode-time reads, run knockouts, and test state replacement. [Mechanism analysis code](src/lookaway/mech) · [Engine validation script](scripts/mech/validate.py)
+
+<details>
+<summary>Score interventions and export figure data</summary>
 
 ```bash
-python scripts/heldout.py commands               # generation commands of every row x benchmark x shard
-python scripts/heldout.py report --out outputs/video/heldout.json
-python scripts/heldout.py --suite baselines commands|report     # 192 frames and VidCom2 (vLLM pruning at 0.75)
+uv sync --extra mech
+source .venv/bin/activate
+MECH_MODEL=models/Qwen3.6-27B-video-rl-notes-v1-s150
+
+python -m lookaway.mech.score --model "$MECH_MODEL" --shard 0/1
+python -m lookaway.mech.supp --model "$MECH_MODEL" --shard 0/1
+python -m lookaway.mech.analyze
+python -m lookaway.mech.export
 ```
 
-The report gives every row against base full-video thinking, H1 (LookAway RL vs base vanilla: accuracy-difference
-lower bound above −2 points and decode-time ratio upper bound below 0.25) and H3 (LookAway RL vs vanilla RL: the same
-accuracy bound, time ratio below 1) per benchmark, a pooled secondary and the thinking-dependent subset; intervals
-resample videos (10,000 replicates).
+Each shard runs on one GPU. The analysis writes `outputs/mech/results.json`, and the export writes the paper's mechanism figure data to `report/figdata/`.
 
-## Mechanism analyses
+</details>
 
-`lookaway.mech` re-scores responses teacher-forced with an explicit layer loop over the HF checkpoint (exact fp32
-attention, Gated DeltaNet states snapshotted) on a seeded question sample (`lookaway.mech.sample`):
-`python -m lookaway.mech.score --model models/Qwen3.6-27B-video-rl-notes-v1-s150 --shard k/n` scores the questions on
-one GPU each, `python -m lookaway.mech.supp --model ... --shard k/n` runs the supplementary interventions,
-`python -m lookaway.mech.analyze` writes `results.json` and the figure data, `python -m lookaway.mech.export` the
-data behind the paper's mechanism figures (`report/figdata/`; `uv sync --extra mech` adds matplotlib), and `scripts/mech/validate.py` checks the engine
-against HF SDPA and the training mask.
+## Repository layout
 
-## Notes
+| Path | Contents |
+|:---|:---|
+| [src/lookaway/](src/lookaway) | Inference engine, policy API, attention accounting, and cost model |
+| [src/lookaway/video/](src/lookaway/video) | Video benchmarks, frame caching, prompts, generation, and multiple-choice scoring |
+| [src/lookaway/train/](src/lookaway/train) | SFT and GRPO on verl, rollout server, masks, and rewards |
+| [src/lookaway/mech/](src/lookaway/mech) | Teacher-forced analysis and figure exports |
+| [policies/](policies) · [recipes/](recipes) | Evaluation arms and the paper's training settings |
+| [scripts/](scripts) · [tests/](tests) | Downloaders, experiment launchers, reports, and unit tests |
 
-- "DA" in environment variables (`DA_VIDEO_ROOT`, `DA_MODEL_CACHE`, `DA_SCRATCH`, ...) and in the mask machinery
-  refers to the masked-attention framework of Declarative Attention that this code generalizes.
-- Generation used tensor parallelism 2 on 80 GB GPUs (H800); training one node of 8.
-- Decode time is the roofline model above, not wall-clock time.
+Run the CPU unit tests from the repository root with `uv run --project envs/train pytest -q`. Tokenization tests use the tokenizer files from `models/Qwen3.6-27B` and `models/Qwen3-VL-32B-Thinking` when available. [Engine test policy](tests/fixtures/policies/da_v2.py)
+
+## Citation
+
+```bibtex
+@unpublished{li2026lookaway,
+  title = {{Do VLMs Need to Keep Looking at Long Videos While They Reason? Write It Down, Then Look Away}},
+  author = {Li, Pengyu and Gao, Zhitao and Zhang, Lingling and Wang, Heng and
+            Ma, Chengqian and Wang, WenHao and Huang, Wenxuan and Zheng, Chen and Liu, Jun},
+  year = {2026},
+  note = {Manuscript}
+}
+```
 
 ## License
 
-Apache License 2.0 (`LICENSE`). Model weights, benchmarks and videos keep their own licenses.
+This repository is released under the Apache License 2.0. Model weights, benchmarks, and videos retain their respective licenses. [License](LICENSE)
