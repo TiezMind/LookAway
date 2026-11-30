@@ -326,12 +326,11 @@ Run the CPU unit tests from the repository root with `uv run --project envs/trai
 ## Citation
 
 ```bibtex
-@unpublished{li2026lookaway,
-  title = {{Do VLMs Need to Keep Looking at Long Videos While They Reason? Write It Down, Then Look Away}},
-  author = {Li, Pengyu and Gao, Zhitao and Zhang, Lingling and Wang, Heng and
-            Ma, Chengqian and Wang, WenHao and Huang, Wenxuan and Zheng, Chen and Liu, Jun},
-  year = {2026},
-  note = {Manuscript}
+@article{li2026thinking,
+  title={Do Thinking VLMs Need to Keep Looking at Long Videos? Write It Down, Then Look Away},
+  author={Li, Pengyu and Gao, Zhitao and Zhang, Lingling and Wang, Heng and Ma, Chengqian and Wang, WenHao and Huang, Wenxuan and Zheng, Chen and Liu, Jun},
+  journal={arXiv preprint arXiv:2611.24259},
+  year={2026}
 }
 ```
 
