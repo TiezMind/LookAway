@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Do VLMs Need to Keep Looking at Long Videos? Write It Down, Then Look Away</title>
+  <meta name="description" content="LookAway lets vision-language models write timestamped notes, put the video away, and finish reasoning without rereading the video’s KV cache. Paper, code, results, and BibTeX.">
+  <link rel="canonical" href="https://tiezmind.github.io/LookAway/">
+  <!-- GitHub Pages: publish main /docs. Keep the absolute PDF URL in sync with the deployment. -->
+  <meta name="citation_title" content="Do VLMs Need to Keep Looking at Long Videos? Write It Down, Then Look Away">
+  <meta name="citation_author" content="Pengyu Li">
+  <meta name="citation_author" content="Zhitao Gao">
+  <meta name="citation_author" content="Lingling Zhang">
+  <meta name="citation_author" content="Heng Wang">
+  <meta name="citation_author" content="Chengqian Ma">
+  <meta name="citation_author" content="WenHao Wang">
+  <meta name="citation_author" content="Wenxuan Huang">
+  <meta name="citation_author" content="Chen Zheng">
+  <meta name="citation_author" content="Jun Liu">
+  <meta name="citation_publication_date" content="2026/11/18">
+  <meta name="citation_arxiv_id" content="2611.24259">
+  <meta name="citation_doi" content="10.48550/arXiv.2611.24259">
+  <meta name="citation_pdf_url" content="https://tiezmind.github.io/LookAway/lookaway.pdf">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Do VLMs Need to Keep Looking at Long Videos? Write It Down, Then Look Away">
+  <meta property="og:description" content="LookAway studies when a vision-language model can stop reading a long video and reason from its own notes.">
+  <meta property="og:url" content="https://tiezmind.github.io/LookAway/">
+  <meta property="og:image" content="https://tiezmind.github.io/LookAway/figures/teaser.png">
+  <meta property="og:image:alt" content="Full-video thinking compared with LookAway’s note-taking strategy.">
+  <style>
+    :root{--ink:#172d32;--sub:#50636a;--accent:#096658;--pale:#edf7f3;--rule:#d9e4e1;--serif:Georgia,'Times New Roman',serif;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+    *{box-sizing:border-box}
+    body{margin:0;color:var(--ink);background:#fff;font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;-webkit-font-smoothing:antialiased}
+    .wrap{width:min(1056px,92%);margin:auto}
+    h1,h2,p,figure,pre{margin:0}
+    a{color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}
+    a:hover{color:#00463b;text-decoration-thickness:2px}
+    :focus-visible{outline:3px solid #ad5114;outline-offset:4px}
+    .skip{position:absolute;left:1rem;top:-100px;padding:10px;background:white;z-index:1}.skip:focus{top:1rem}
+    .mast,.brand,nav,.actions,.btn,.row,footer{display:flex;align-items:center}
+    .mast,.row,footer{justify-content:space-between;gap:12px}
+    .mast{padding:18px 0;border-bottom:1px solid var(--rule)}
+    .brand{font-size:21px;letter-spacing:-.8px;font-weight:750;gap:9px;color:var(--ink);text-decoration:none}
+    .brand svg{color:var(--accent)}
+    nav{gap:clamp(16px,3vw,32px);font-size:14px;font-weight:550}
+    nav a{color:var(--sub);text-decoration:none}nav a:hover{text-decoration:underline}
+    .hero{text-align:center;padding:clamp(34px,5vw,64px) 0 38px}
+    .kicker,.number{font:600 12px/1.5 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--accent)}
+    h1{font:normal clamp(34px,4.05vw,51px)/1.12 var(--serif);letter-spacing:-.038em;text-wrap:balance;margin:16px auto 24px}
+    h1 em{display:block;color:var(--accent);margin-top:4px}
+    .people,.institutions{display:flex;justify-content:center;flex-wrap:wrap;max-width:850px;margin:auto;column-gap:1.15em;row-gap:4px;text-wrap:balance}
+    .people{font-size:18px;line-height:1.5;font-weight:520;max-width:780px}
+    .people span{white-space:nowrap}sup{font-size:.68em;color:var(--accent);line-height:0;vertical-align:super}
+    .institutions,.credits,figcaption,.note,footer{font-size:14px;color:var(--sub)}
+    .institutions{margin:14px auto 6px;row-gap:0;max-width:790px}
+    .credits{font-size:13px}.credits span+span{margin-left:14px}
+    .actions{flex-wrap:wrap;justify-content:center;gap:10px;margin-top:26px}
+    .btn{min-height:44px;padding:9px 18px;gap:8px;border:1px solid #bdceca;border-radius:7px;background:white;color:var(--ink);font-family:inherit;font-size:15px;line-height:1.4;font-weight:600;text-decoration:none;cursor:pointer;justify-content:center}
+    .btn:hover{background:var(--pale);border-color:var(--accent);color:var(--accent)}
+    .primary{background:var(--accent);color:white;border-color:var(--accent)}.primary:hover{background:#034d42;color:white}
+    .btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+    .figure-link{display:block}.figure-link:hover{outline:1px solid var(--rule);outline-offset:4px}
+    img{display:block;width:100%;height:auto}
+    figcaption{margin:14px auto 0;line-height:1.55;max-width:900px;text-align:center}
+    figcaption b{color:var(--ink)}
+    section{scroll-margin-top:20px;margin-top:48px;border-top:1px solid var(--rule);padding-top:36px}
+    .prose{max-width:800px;margin-inline:auto}
+    h2{font:normal clamp(30px,3vw,38px)/1.18 var(--serif);letter-spacing:-.025em}
+    .number{display:inline-block;vertical-align:middle;margin-right:14px;letter-spacing:.03em}
+    .abstract{font:19px/1.68 var(--serif);margin-top:18px;color:#24383e}
+    .intro{overflow-wrap:anywhere;margin:16px 0 24px;max-width:820px;font-size:17px}
+    .table-wrap{overflow:auto;margin:20px 0 12px}
+    table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:15px}
+    td,th{padding:13px 12px;text-align:right;border-bottom:1px solid var(--rule);white-space:nowrap}
+    th:first-child{text-align:left}tbody th{font-weight:500}thead{color:var(--sub);font-size:14px}
+    td span{color:var(--sub);font-size:.94em;margin-left:10px}
+    tr.ours{background:var(--pale);color:#07574b}tr.ours>*{font-weight:650}tr.ours span{color:inherit}
+    .note{max-width:840px} .row{flex-wrap:wrap}.row .btn{font-size:14px;padding:8px 14px}
+    pre{margin-top:20px;padding:22px;background:#f3f7f6;border-left:3px solid var(--accent);white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 var(--mono)}code{font-family:var(--mono)}
+    footer{margin-top:56px;padding:22px 0 32px;border-top:1px solid var(--rule);flex-wrap:wrap}
+    [hidden]{display:none!important}
+    @media(max-width:760px){
+      nav{gap:14px;font-size:13px}.brand{font-size:19px}.hero{padding-bottom:30px}
+      .people{font-size:16px;column-gap:14px}.institutions{font-size:13px;column-gap:12px}
+      .abstract{font-size:18px}.intro{font-size:16px}section{margin-top:34px;padding-top:26px}
+      .btn{padding-inline:14px;font-size:14px}figcaption{text-align:left;font-size:13px}
+      th,td{padding:10px 6px;font-size:14px}td span{display:block;margin:0;font-size:13px}
+      tbody th{white-space:normal;line-height:1.35}pre{padding:16px;font-size:13px}
+    }
+    @media(max-width:540px){
+      .wrap{width:90%}.mast{flex-wrap:wrap;padding:13px 0}nav a[href="#method"],nav a[href="#abstract"]{display:none}
+      h1{font-size:clamp(30px,7.5vw,38px);margin:14px 0 20px}h1 em{margin-top:8px}
+      .kicker{font-size:11px}.actions{display:grid;grid-template-columns:1fr 1fr;margin:22px auto 0;max-width:340px;gap:8px}
+      .credits span{display:inline-block}.credits span+span{margin-left:8px}.people{font-size:15px;row-gap:6px}
+      .institutions{margin-top:12px}.abstract{font-size:17px}.number{margin-right:10px}
+      table,tbody,tr,td,th{display:block}thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+      tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:12px 0;border-bottom:1px solid var(--rule)}
+      td,th{border:0;text-align:center;padding:0 2px}tbody th{grid-column:1/-1;font-weight:650;padding:0 6px 8px}
+      td:before{content:attr(data-bench);display:block;color:var(--sub);font:500 clamp(11px,3vw,13px)/1.5 -apple-system,BlinkMacSystemFont,Arial,sans-serif;margin-bottom:3px}
+      footer{font-size:13px}.row .btn{padding:7px 10px}
+    }
+    @media print{.mast,.actions,.skip,button,footer{display:none!important}.hero{padding:0 0 24px}h1{font-size:30pt}section{margin-top:22px;padding-top:18px}figure,table,pre{break-inside:avoid}h2{break-after:avoid}.abstract{font-size:12pt}a{color:inherit}}
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#abstract">Skip to abstract</a>
+  <div class="wrap">
+    <header class="mast">
+      <a class="brand" href="#top" aria-label="LookAway home">
+        <svg aria-hidden="true" width="35" height="28" viewBox="0 0 35 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="1.5" y="3" width="21" height="17" rx="3"/><path d="M9 8v7l6-3.5z" fill="currentColor" stroke="none"/><rect x="17" y="10" width="16" height="15" rx="2" fill="white"/><path d="M21 15h8m-8 5h5" stroke-linecap="round"/></svg>
+        LookAway
+      </a>
+      <nav aria-label="Paper sections"><a href="#abstract">Abstract</a><a href="#method">Method</a><a href="#results">Results</a><a href="#citation">Citation</a></nav>
+    </header>
+    <main>
+      <article>
+        <header class="hero">
+          <p class="kicker">arXiv:2611.24259 &nbsp; / &nbsp; November 2026</p>
+          <h1>Do VLMs Need to Keep Looking at Long Videos? <em>Write It Down, Then Look Away</em></h1>
+          <p class="people">
+            <span>Pengyu Li<sup>1,*</sup></span> <span>Zhitao Gao<sup>1,*</sup></span> <span>Lingling Zhang<sup>1,†</sup></span> <span>Heng Wang<sup>1</sup></span> <span>Chengqian Ma<sup>2</sup></span>
+            <span>WenHao Wang<sup>3</sup></span> <span>Wenxuan Huang<sup>4</sup></span> <span>Chen Zheng<sup>5</sup></span> <span>Jun Liu<sup>1</sup></span>
+          </p>
+          <p class="institutions"><span><sup>1</sup> Xi’an Jiaotong University</span> <span><sup>2</sup> Peking University</span> <span><sup>3</sup> Zhejiang University</span> <span><sup>4</sup> East China Normal University</span> <span><sup>5</sup> Open University of China</span></p>
+          <p class="credits"><span>* Equal contribution</span> <span>† Corresponding author</span></p>
+          <div class="actions">
+            <a class="btn primary" href="lookaway.pdf" type="application/pdf"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h5"/></svg>Paper (PDF)</a>
+            <a class="btn" href="https://arxiv.org/abs/2611.24259"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></svg>arXiv</a>
+            <a class="btn" href="https://github.com/TiezMind/LookAway"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Code</a>
+            <a class="btn" href="#citation"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4C5 4 6 7 6 9s-1 3-3 3c2 0 3 1 3 3s-1 5 3 5m6-16c4 0 3 3 3 5s1 3 3 3c-2 0-3 1-3 3s1 5-3 5"/></svg>BibTeX</a>
+          </div>
+        </header>
+        <figure>
+          <a class="figure-link" href="figures/teaser.png" aria-label="Open the full-size comparison figure"><img src="figures/teaser.png" width="1801" height="511" alt="Full-video thinking reads video frames throughout decoding. LookAway writes timestamped notes, hides the video, and finishes the answer from the notes. The charts compare accuracy and modeled cost on VideoMMMU and Video-Holmes development splits."></a>
+          <figcaption><b>When can the video go?</b> Instead of rereading the video at every step, LookAway records what matters for the question, then reasons from those notes. Select the figure to enlarge it.</figcaption>
+        </figure>
+        <section id="abstract" aria-labelledby="abstract-title">
+          <div class="prose">
+            <h2 id="abstract-title"><span class="number" aria-hidden="true">01</span>Abstract</h2>
+            <p class="abstract">Vision-language models (VLMs) reason about long videos over hundreds to thousands of tokens. Because every decoding step re-reads the video’s key–value (KV) cache, memory-bandwidth traffic and decode latency scale with both video and reasoning length. Must the model keep looking while it reasons? In LookAway, the model first writes timestamped notes on what the question needs and puts the video away, so the inference engine hides its KV cache for the rest of the response. Without training, LookAway nearly matches full-video thinking accuracy on Qwen3.6-27B at 0.12–0.13× its modeled decode cost. Controlled probes across hybrid and pure-attention VLMs show why: visual dependence is concentrated early, and post-note reasoning relies on the recorded notes. Replacing them with another video’s notes sharply hurts accuracy, whereas keeping the video visible after note-taking adds no significant benefit. To shorten this initial look, we fine-tune on the model’s own correct LookAway responses and apply reinforcement learning that rewards correct answers while penalizing KV reads. The trained model puts the video away after a median of 66–68 tokens. Across three held-out benchmarks, it writes more tokens than an identically trained full-video model yet reads only 27–35% as many KV positions at matched accuracy.</p>
+          </div>
+        </section>
+        <section id="method" aria-labelledby="method-title">
+          <h2 id="method-title"><span class="number" aria-hidden="true">02</span>How LookAway works</h2>
+          <p class="intro">The model writes timestamped notes in a <code>put_away_video</code> call. When the call closes, the inference engine hides the video’s KV blocks. The question and notes stay available, so the model can finish its answer in the same response.</p>
+          <figure>
+            <a class="figure-link" href="figures/method.png" aria-label="Open the full-size method diagram"><img loading="lazy" src="figures/method.png" width="1801" height="917" alt="A dog retrieves a ball. The model notes the action and timestamp before the video blocks leave the attention table. Supervised training and a KV-read penalty teach the model to close the call earlier."></a>
+            <figcaption><b>Learning to look briefly.</b> Supervised fine-tuning uses correct responses from the base model. Reinforcement learning rewards correct answers and penalizes KV reads.</figcaption>
+          </figure>
+        </section>
+        <section id="results" aria-labelledby="results-title">
+          <h2 id="results-title"><span class="number" aria-hidden="true">03</span>Held-out results</h2>
+          <p class="intro">On three held-out benchmarks, LookAway RL uses <strong>2.3–4.7% of the modeled decode cost</strong> of full-video thinking. Compared with full-video RL, it reads 27–35% as many KV positions, even though it generates more tokens.</p>
+          <p class="note" id="metric">Each entry shows <strong>accuracy (%)</strong> followed by <strong>relative decode cost (×)</strong>. Higher accuracy and lower cost are better.</p>
+          <div class="table-wrap">
+            <table aria-label="Qwen3.6-27B accuracy and modeled decode cost" aria-describedby="metric cost-note">
+              <thead><tr><th scope="col">Method</th><th scope="col">Video-Holmes</th><th scope="col">VideoMMMU</th><th scope="col">LVBench</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Full-video thinking</th><td data-bench="Video-Holmes">59.1% <span>1.000×</span></td><td data-bench="VideoMMMU">88.2% <span>1.000×</span></td><td data-bench="LVBench">66.5% <span>1.000×</span></td></tr>
+                <tr><th scope="row">Full video, non-thinking</th><td data-bench="Video-Holmes">58.6% <span>0.102×</span></td><td data-bench="VideoMMMU">86.8% <span>0.200×</span></td><td data-bench="LVBench">66.3% <span>0.060×</span></td></tr>
+                <tr><th scope="row">LookAway, zero-shot</th><td data-bench="Video-Holmes">57.5% <span>0.119×</span></td><td data-bench="VideoMMMU">86.8% <span>0.127×</span></td><td data-bench="LVBench">65.5% <span>0.155×</span></td></tr>
+                <tr><th scope="row">Full-video RL</th><td data-bench="Video-Holmes">62.1% <span>0.062×</span></td><td data-bench="VideoMMMU">88.5% <span>0.119×</span></td><td data-bench="LVBench">63.6% <span>0.052×</span></td></tr>
+                <tr class="ours"><th scope="row">LookAway RL</th><td data-bench="Video-Holmes">62.3% <span>0.036×</span></td><td data-bench="VideoMMMU">87.0% <span>0.047×</span></td><td data-bench="LVBench">63.7% <span>0.023×</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note" id="cost-note">Qwen3.6-27B, two seeds. The single-B200 roofline model normalizes decode cost to full-video thinking on each benchmark. These estimates are not wall-clock measurements. <a href="https://github.com/TiezMind/LookAway#reproduction">Reproduce the results</a>.</p>
+        </section>
+        <section id="citation" aria-labelledby="citation-title">
+          <div class="row"><h2 id="citation-title"><span class="number" aria-hidden="true">04</span>Citation</h2><button type="button" class="btn" id="copy" aria-label="Copy BibTeX" hidden>Copy BibTeX</button></div>
+          <pre><code id="bibtex">@article{li2026lookaway,
+  title   = {Do {VLMs} Need to Keep Looking at Long Videos? Write It Down, Then Look Away},
+  author  = {Li, Pengyu and Gao, Zhitao and Zhang, Lingling and Wang, Heng and
+             Ma, Chengqian and Wang, WenHao and Huang, Wenxuan and Zheng, Chen and Liu, Jun},
+  journal = {arXiv preprint arXiv:2611.24259},
+  year    = {2026},
+  doi     = {10.48550/arXiv.2611.24259},
+  url     = {https://arxiv.org/abs/2611.24259}
+}</code></pre>
+          <p role="status" id="copy-status" class="note"></p>
+        </section>
+      </article>
+    </main>
+    <footer><span>LookAway &nbsp;·&nbsp; <a href="https://arxiv.org/abs/2611.24259v3">arXiv v3, 20 November 2026</a></span><a href="#top">Back to top ↑</a></footer>
+  </div>
+  <script>
+    const copy = document.getElementById('copy');
+    const bib = document.getElementById('bibtex');
+    const statusLine = document.getElementById('copy-status');
+    copy.hidden = false;
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(bib.textContent);
+        statusLine.textContent = 'BibTeX copied.';
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(bib);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        statusLine.textContent = 'BibTeX selected. Use your device’s Copy command.';
+      }
+    });
+  </script>
+</body>
+</html>
