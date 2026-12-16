@@ -1,8 +1,14 @@
 <h1 align="center">LookAway</h1>
 
 <p align="center">
-  <strong>Do VLMs Need to Keep Looking at Long Videos While They Reason?</strong><br>
+  <strong>Do VLMs Need to Keep Looking at Long Videos?</strong><br>
   Write It Down, Then Look Away
+</p>
+
+<p align="center">
+  <a href="https://tiezmind.github.io/LookAway/"><img src="https://img.shields.io/badge/Project-Page-096658?style=flat-square" alt="Project Page"></a>
+  <a href="https://arxiv.org/abs/2611.24259"><img src="https://img.shields.io/badge/arXiv-2611.24259-B31B1B?style=flat-square" alt="arXiv 2611.24259"></a>
+  <a href="https://tiezmind.github.io/LookAway/lookaway.pdf"><img src="https://img.shields.io/badge/Paper-PDF-2563EB?style=flat-square" alt="Paper PDF"></a>
 </p>
 
 <p align="center">
@@ -326,11 +332,14 @@ Run the CPU unit tests from the repository root with `uv run --project envs/trai
 ## Citation
 
 ```bibtex
-@article{li2026thinking,
-  title={Do Thinking VLMs Need to Keep Looking at Long Videos? Write It Down, Then Look Away},
-  author={Li, Pengyu and Gao, Zhitao and Zhang, Lingling and Wang, Heng and Ma, Chengqian and Wang, WenHao and Huang, Wenxuan and Zheng, Chen and Liu, Jun},
-  journal={arXiv preprint arXiv:2611.24259},
-  year={2026}
+@article{li2026lookaway,
+  title   = {Do {VLMs} Need to Keep Looking at Long Videos? Write It Down, Then Look Away},
+  author  = {Li, Pengyu and Gao, Zhitao and Zhang, Lingling and Wang, Heng and
+             Ma, Chengqian and Wang, WenHao and Huang, Wenxuan and Zheng, Chen and Liu, Jun},
+  journal = {arXiv preprint arXiv:2611.24259},
+  year    = {2026},
+  doi     = {10.48550/arXiv.2611.24259},
+  url     = {https://arxiv.org/abs/2611.24259}
 }
 ```
 
